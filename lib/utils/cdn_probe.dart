@@ -74,8 +74,11 @@ abstract final class CdnProbe {
     if (target == null || target.isEmpty) {
       return url;
     }
+    // 约定：[url] 必须是**服务端下发的原始直链**（getCdnUrl 不再提前替换）。
+    // 这样候选地址由这里统一构造，失败时才能干净地回退到原始地址。
     final candidate = VideoUtils.hostReplaced(url, target);
-    if (candidate == null || candidate == url) {
+    if (candidate == null) {
+      // 不是媒体 host：原样使用
       return url;
     }
     final ok = await isReachable(candidate);
@@ -117,10 +120,23 @@ abstract final class CdnProbe {
       // APP 直链的协议要求：UA 必须是 Mozilla/5.0 且不带 Referer
       request.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0');
       final response = await request.close().timeout(timeout);
+      final code = response.statusCode;
+      if (code < 200 || code >= 300) {
+        await response.drain<void>().timeout(timeout);
+        return false;
+      }
+      // CDN 出错时可能返回 200 + HTML 错误页，所以不能只看状态码：
+      // 媒体片段应当是二进制，读一点内容确认不是 HTML/JSON 错误页。
+      final contentType = response.headers.contentType?.mimeType ?? '';
+      if (contentType.startsWith('text/') ||
+          contentType.contains('json') ||
+          contentType.contains('html')) {
+        await response.drain<void>().timeout(timeout);
+        return false;
+      }
       // 必须把响应体读掉，否则连接会一直挂着
       await response.drain<void>().timeout(timeout);
-      final code = response.statusCode;
-      return code >= 200 && code < 300;
+      return true;
     } catch (_) {
       return false;
     } finally {

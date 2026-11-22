@@ -127,20 +127,15 @@ abstract final class VideoUtils {
     if (first.isNotEmpty && _isPcdnLockedUrl(first)) {
       // PCDN 直链的签名（uparams 含 os=mcdn）与节点绑定，换 host 会 403。
       //
-      // 只有调用方明确表示「之后会做探测+回退」时才返回候选地址（[allowProbe]），
-      // 否则一律原样返回。这样下载、音频单曲等不做探测的路径不会被换成 403。
-      if (allowProbe) {
-        // defaultCDNService 形参可空（调用方未指定时才回落到全局设置），
-        // 因此这里必须显式处理 null，不能直接 .host。
-        final service = defaultCDNService ?? cdnService;
-        final target = customHost ?? service.host;
-        if (target != null && target.isNotEmpty) {
-          final candidate = hostReplaced(first, target);
-          if (candidate != null) {
-            return candidate;
-          }
-        }
-      }
+      // 一律原样返回；探测与替换由 [CdnProbe] 在播放前统一负责。
+      // 注意：这里**不**提前返回候选地址。
+      //
+      // PCDN 直链必须由 CdnProbe 在播放前统一处理：它拿到原始地址后构造候选、
+      // 探测、失败回退。如果这里先替换成候选，CdnProbe 再看到 host 已匹配就会
+      // 认为「无需替换」而跳过探测 —— 用户最终拿到一个 403 的地址（表现为
+      // 播放信息里 coso1 + Resolution 0x0、无法播放）。
+      //
+      // allowProbe 只作为「调用方会负责探测」的标记，返回的仍是原始地址。
       return first;
     }
 

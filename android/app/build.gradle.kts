@@ -54,6 +54,34 @@ android {
         }
     }
 
+    // 【固定 debug keystore】
+    //
+    // 没配 key.properties 时，原来回退到 signingConfigs["debug"]，而 debug
+    // keystore 由 AGP 在 ~/.android/debug.keystore 自动生成。CI runner 是干净
+    // 容器，每次构建都会新建一个**随机密钥**，于是每个包的签名都不同，
+    // 用户升级安装必然 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+    //
+    // 这里改为使用仓库内提交的固定 keystore（android/app/debug.keystore），
+    // 保证任何机器、任何一次构建产出的包签名一致，可以直接覆盖安装。
+    val stableDebugStore = file("debug.keystore")
+    val fallback = if (stableDebugStore.exists()) {
+        signingConfigs.create("stableDebug") {
+            storeFile = stableDebugStore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    } else {
+        // 仓库里没有时退回 AGP 默认行为，并在构建日志中提示
+        logger.warn(
+            "android/app/debug.keystore 缺失，回退到 AGP 自动生成的 debug 密钥；" +
+                "该密钥每台机器/每次构建都不同，产出的包无法互相覆盖安装。"
+        )
+        null
+    }
+
     buildFeatures {
         if (project.hasProperty("dev")) {
             resValues = true
@@ -62,7 +90,8 @@ android {
 
     buildTypes {
         all {
-            signingConfig = config ?: signingConfigs["debug"]
+            // 优先级：key.properties 指定的正式签名 > 仓库内固定 debug keystore > AGP 默认
+            signingConfig = config ?: fallback ?: signingConfigs["debug"]
         }
         release {
             if (project.hasProperty("dev")) {

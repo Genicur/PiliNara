@@ -85,6 +85,50 @@ jobs:
               shell: pwsh
               run: lib/scripts/build.ps1 android
 
+            # 预置 media_kit 的 libmpv 预编译 jar
+            #
+            # media_kit_libs_android_video 的 gradle 会从 GitHub Releases 下载
+            # 三个 jar（arm64-v8a / armeabi-v7a / x86_64）。该请求会被重定向到
+            # release-assets.githubusercontent.com，runner 上常被拒（HTTP 618），
+            # 构建直接失败。
+            #
+            # 该 gradle 的逻辑是「目标文件已存在且 sha256 匹配就跳过下载」，
+            # 所以这里用镜像提前把 jar 放到它的 build 目录即可。
+            # 三个 hash 与 media-kit 源码里 pin 的值逐一核对过（完全一致）。
+            - name: Prefetch media_kit libmpv jars
+              shell: bash
+              run: |
+                set -euo pipefail
+                MK=$(find "$HOME/.pub-cache/git" -maxdepth 1 -type d -name 'media-kit-*' | head -1)
+                if [ -z "$MK" ]; then
+                  echo "media_kit 源码目录未找到，跳过预置"
+                  exit 0
+                fi
+                # 目的地是 `$buildDir/20260906/`（gradle 里 destination 的写法）。
+                # 不能放 build/output —— 那个目录每次构建都会被 deleteDir() 清空重建。
+                OUT="$MK/libs/android/media_kit_libs_android_video/android/build/20260906"
+                mkdir -p "$OUT"
+                BASE="My-Responsitories/libmpv-android-video-build/releases/download/20260906"
+                for f in default-arm64-v8a.jar default-armeabi-v7a.jar default-x86_64.jar; do
+                  if [ -f "$OUT/$f" ]; then
+                    echo "$f 已存在，跳过"
+                    continue
+                  fi
+                  ok=0
+                  for P in "https://ghfast.top/https://github.com" "https://gh-proxy.com/https://github.com" "https://github.com"; do
+                    if curl -fsSL --retry 2 --max-time 300 -o "$OUT/$f" "$P/$BASE/$f"; then
+                      echo "$f 下载成功（$P）"
+                      ok=1
+                      break
+                    fi
+                    echo "$f 从 $P 下载失败，换下一个镜像"
+                  done
+                  if [ "$ok" = "0" ]; then
+                    echo "$f 全部镜像均失败" >&2
+                    exit 1
+                  fi
+                done
+                ls -la "$OUT"
             - name: flutter build apk
               run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --pub
 

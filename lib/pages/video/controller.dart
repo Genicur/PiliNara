@@ -949,16 +949,6 @@ class VideoDetailController extends GetxController
     return bestVideo ?? videoList.first;
   }
 
-  /// 更新画质、音质
-  void updatePlayer() {
-    final currentVideoQa = this.currentVideoQa.value;
-    if (currentVideoQa == null) return;
-    _autoPlay.value = true;
-    playedTime = plPlayerController.videoPlayerController?.state.position;
-    plPlayerController
-      ..isBuffering.value = false
-      ..buffered.value = 0;
-
   /// 把一组 playUrls 转成「可依次切换的节点链」。
   ///
   /// PCDN 直链（mcdn，签名与节点绑定）必须原样保留，换 host 会 403；
@@ -984,6 +974,16 @@ class VideoDetailController extends GetxController
     }
     return [...stable, ...pcdn];
   }
+  /// 更新画质、音质
+  void updatePlayer() {
+    final currentVideoQa = this.currentVideoQa.value;
+    if (currentVideoQa == null) return;
+    _autoPlay.value = true;
+    playedTime = plPlayerController.videoPlayerController?.state.position;
+    plPlayerController
+      ..isBuffering.value = false
+      ..buffered.value = 0;
+
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
     videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls, allowProbe: true);
     videoNodeCandidates = _nodeCandidatesOf(firstVideo.playUrls);

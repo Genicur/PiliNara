@@ -62,6 +62,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_library_service.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
+import 'package:PiliPlus/utils/pcdn_picker.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/danmaku_density_trend.dart';
@@ -180,6 +181,13 @@ class VideoDetailController extends GetxController
   late VideoItem firstVideo;
   String? videoUrl;
   String? audioUrl;
+
+  /// 当前画质下的备用节点（主地址 + backup_url，已按 CDN 规则处理）。
+  ///
+  /// PCDN 直链签名与节点绑定、换 host 必 403，但换节点有效；
+  /// 播放器卡缓冲时会按这个列表逐个切换。
+  List<String>? videoNodeCandidates;
+  List<String>? audioNodeCandidates;
   Duration? defaultST;
   Duration? playedTime;
   String playedTimePos(bool hasParams) {
@@ -951,8 +959,34 @@ class VideoDetailController extends GetxController
       ..isBuffering.value = false
       ..buffered.value = 0;
 
+  /// 把一组 playUrls 转成「可依次切换的节点链」。
+  ///
+  /// PCDN 直链（mcdn，签名与节点绑定）必须原样保留，换 host 会 403；
+  /// 非 PCDN 地址交给 getCdnUrl 按用户设置处理。这样切换节点时不会
+  /// 把某个节点变成必然 403 的地址。
+  List<String> _nodeCandidatesOf(
+    Iterable<String> urls, {
+    bool isAudio = false,
+  }) {
+    final stable = <String>[];
+    final pcdn = <String>[];
+    for (final u in urls) {
+      if (u.isEmpty) continue;
+      final mapped = VideoUtils.getCdnUrl([u], isAudio: isAudio);
+      if (stable.contains(mapped) || pcdn.contains(mapped)) continue;
+      // PCDN 节点（mcdn，签名与节点绑定）优先度放后：它们是保底手段，
+      // 官方 upos 节点更快更稳，先尝试后者。
+      if (PcdnPicker.isPcdn(mapped)) {
+        pcdn.add(mapped);
+      } else {
+        stable.add(mapped);
+      }
+    }
+    return [...stable, ...pcdn];
+  }
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
     videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls, allowProbe: true);
+    videoNodeCandidates = _nodeCandidatesOf(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
@@ -1008,6 +1042,8 @@ class VideoDetailController extends GetxController
           : NetworkSource(
               videoSource: videoUrl!,
               audioSource: audioUrl,
+              videoCandidates: videoNodeCandidates,
+              audioCandidates: audioNodeCandidates,
             ),
       seekTo: seek,
       duration: data.timeLength == null
@@ -1307,6 +1343,7 @@ class VideoDetailController extends GetxController
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
       videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls, allowProbe: true);
+      videoNodeCandidates = _nodeCandidatesOf(firstVideo.playUrls);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1319,6 +1356,10 @@ class VideoDetailController extends GetxController
           firstAudio.playUrls,
           isAudio: true,
           allowProbe: true,
+        );
+        audioNodeCandidates = _nodeCandidatesOf(
+          firstAudio.playUrls,
+          isAudio: true,
         );
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {

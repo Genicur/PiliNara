@@ -1066,6 +1066,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       this.height = height;
       this.dataSource = dataSource;
       _autoPlay = autoplay;
+      // 换视频/换画质：节点轮转状态从头开始
+      _cancelStallWatch();
+      _nodeIndex = 0;
+      _rotationRounds = 0;
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
       // 初始化全屏方向
@@ -1269,16 +1273,20 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     // 只在「网络源 + 非直播 + 用户配了自定义节点」时做，其余情况零开销。
     // 实测探测耗时约 0.15s，且有超时兜底，不会拖慢正常播放。
     if (dataSource is NetworkSource && !isLive && CdnProbe.shouldProbe) {
+      final src = dataSource as NetworkSource;
       final resolved = await CdnProbe.resolvePair(
-        videoUrl: dataSource.videoSource,
-        audioUrl: dataSource.audioSource,
+        videoUrl: src.videoSource,
+        audioUrl: src.audioSource,
       );
       if (resolved.video != null &&
-          (resolved.video != dataSource.videoSource ||
-              resolved.audio != dataSource.audioSource)) {
+          (resolved.video != src.videoSource ||
+              resolved.audio != src.audioSource)) {
+        // 必须保留候选列表，否则「卡顿换节点」链条会在这里断掉
         dataSource = NetworkSource(
           videoSource: resolved.video!,
           audioSource: resolved.audio,
+          videoCandidates: src.videoCandidates,
+          audioCandidates: src.audioCandidates,
         );
       }
     }
@@ -1322,6 +1330,33 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
     }
 
+    // 【起播前选一个可达节点】
+    //
+    // 卡顿换节点只能救「播着播着卡住」，救不了「起播就 403」—— 那种情况
+    // 播放器会一直卡在 buffering，直到卡顿计时器超时才有机会换。这里在
+    // 打开前先挑一个探测可达的节点，把起播失败的概率压到最低。
+    //
+    // 只在有多个候选时做；探测并发进行，整体耗时约等于单次请求。
+    if (dataSource is NetworkSource &&
+        !isLive &&
+        !isFileSource &&
+        (dataSource as NetworkSource).nodeCount > 1) {
+      final src = dataSource as NetworkSource;
+      final candidates = src.videoCandidates!;
+      final reachable = await CdnProbe.firstReachable(candidates);
+      if (reachable != null && reachable != src.videoSource) {
+        final idx = candidates.indexOf(reachable);
+        _nodeIndex = idx >= 0 ? idx : 0;
+        // 音频跟随视频节点下标（同一组的节点通常一一对应）
+        dataSource = NetworkSource(
+          videoSource: reachable,
+          audioSource: src.audioAt(_nodeIndex) ?? src.audioSource,
+          videoCandidates: src.videoCandidates,
+          audioCandidates: src.audioCandidates,
+        );
+      }
+    }
+
     String video = dataSource.videoSource;
     if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
       if (onlyPlayAudio.value) {
@@ -1352,6 +1387,98 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     applyVideoPictureParameters(player);
   }
 
+  // ---------------------------------------------------------------------
+  // 卡顿自动换节点
+  // ---------------------------------------------------------------------
+  //
+  // 背景：APP 通道下发的 dash 直链签名（uparams 含 os=mcdn）与节点绑定，
+  // 换 host 必 403，所以「换 CDN」这条路走不通；但服务端通常会给同一画质
+  // 多个 mcdn 节点（url + backup_url），不同节点实际速度差几倍，
+  // 卡缓冲时换节点是唯一可行的兜底。
+  //
+  // 策略：起播阶段（position < 3s）等 6s，非起播阶段等 10s；
+  // 期间没有真正出画面就轮到下一个节点。全部轮完后最多再转 1 圈，
+  // 避免慢网络下无限重试把「暂停观看」变成持续拉流。
+
+  /// 当前使用的节点下标。
+  int _nodeIndex = 0;
+
+  /// 已轮转圈数，用于限制重试次数。
+  int _rotationRounds = 0;
+
+  /// 卡顿换节点的上限圈数。超过后不再自动切换，交还给播放器自身重试。
+  static const int _maxRotationRounds = 2;
+
+  Timer? _stallTimer;
+
+  Timer? get stallTimer => _stallTimer;
+
+  bool get canRotateNode {
+    final src = dataSource;
+    return src is NetworkSource && !isLive && src.nodeCount > 1;
+  }
+
+  /// 起播阶段给 6s，已经出过画面后给 10s。
+  Duration get _stallThreshold => (position.value < 3)
+      ? const Duration(seconds: 6)
+      : const Duration(seconds: 10);
+
+  /// 监视一次「缓冲且无进展」。每次 buffering=true 时重新计时。
+  void _armStallWatch() {
+    _stallTimer?.cancel();
+    if (!canRotateNode || _rotationRounds >= _maxRotationRounds) {
+      return;
+    }
+    _stallTimer = Timer(_stallThreshold, _onStallTimeout);
+  }
+
+  void _cancelStallWatch() {
+    _stallTimer?.cancel();
+    _stallTimer = null;
+  }
+
+  Future<void> _onStallTimeout() async {
+    _stallTimer = null;
+    if (!canRotateNode || _rotationRounds >= _maxRotationRounds) {
+      return;
+    }
+    // 期间已经缓过来了（有缓存且不在缓冲）就不必切换
+    if (!isBuffering.value && buffered.value > position.value) {
+      return;
+    }
+    final src = dataSource as NetworkSource;
+    var next = _nodeIndex + 1;
+    if (next >= src.nodeCount) {
+      next = 0;
+      _rotationRounds++;
+      if (_rotationRounds >= _maxRotationRounds) {
+        _cancelStallWatch();
+        return;
+      }
+    }
+    final video = src.videoAt(next);
+    if (video == null) {
+      return;
+    }
+    _nodeIndex = next;
+    final resume = position.value > 1
+        ? Duration(seconds: position.value)
+        : null;
+    dataSource = NetworkSource(
+      videoSource: video,
+      audioSource: src.audioAt(next) ?? src.audioSource,
+      videoCandidates: src.videoCandidates,
+      audioCandidates: src.audioCandidates,
+    );
+    if (kDebugMode) {
+      debugPrint('[PlPlayer] 卡顿换节点 #' + next.toString() + ' ' +
+          (Uri.tryParse(video)?.host ?? ''));
+    }
+    // 复用现有重开逻辑，位置取切换前记录的点
+    if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
+      await ctr.open(ctr.current.last.copyWith(start: resume), play: true);
+    }
+  }
   Future<void>? refreshPlayer() {
     if (dataSource is FileSource) {
       return null;
@@ -1497,6 +1624,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        // 卡顿监视：进入缓冲开始计时，恢复播放则取消。
+        // 超时仍无画面就换下一个节点（PCDN 直链不能换 host，只能换节点）。
+        if (buffering) {
+          _armStallWatch();
+        } else {
+          _cancelStallWatch();
+        }
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -2664,6 +2798,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void dispose() {
+    _cancelStallWatch();
     _cancelAutoAudioOnlyTimer();
     _interruptAutoAudioRestore();
     _autoAudioState = AutoAudioOnlyState.idle;

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 
 /// PCDN 直链的「先探测、失败回退」解析。
@@ -155,10 +154,11 @@ abstract final class CdnProbe {
     if (urls.length == 1) {
       return urls.first;
     }
-    final results = await Future.wait(urls.map(isReachable));
-    for (var i = 0; i < results.length; i++) {
-      if (results[i]) {
-        return urls[i];
+    // 顺序探测，命中即停：候选通常只有 2 个，顺序探测的延迟与并发相当，
+    // 但避免了一次性对所有节点发起请求（冷门视频候选可能较多）。
+    for (final url in urls) {
+      if (await isReachable(url)) {
+        return url;
       }
     }
     return urls.first;

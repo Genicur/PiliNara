@@ -11,7 +11,6 @@ import 'package:PiliPlus/common/widgets/view_insets_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/login/controller.dart';
 import 'package:PiliPlus/pages/login/web_login_view.dart';
-import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:PiliPlus/utils/extension/widget_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -39,18 +38,22 @@ class _LoginPageState extends State<LoginPage> {
   bool showPassword = false;
   GlobalKey globalKey = GlobalKey();
   GlobalKey phoneGlobalKey = GlobalKey();
+  late bool isPortrait;
+  late ThemeData theme;
+  late EdgeInsets padding;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _loginPageCtr.didChangeDependencies(context);
+    theme = Theme.of(context);
+    isPortrait = MediaQuery.isPortraitOf(context);
+    padding =
+        MediaQuery.viewPaddingOf(context).copyWith(top: 0) +
+        const EdgeInsets.only(bottom: 25);
   }
 
-  /// 手机端扫码：用手机端 appkey 申请二维码，拿到的 token 才能解锁高画质。
-  ///
-  /// 普通「扫码」走的是 HD 端（android_hd），服务端只给 1080P；
-  /// 想让 PlayView 下发 4K/1080P+，必须用这个入口重新登录。
-  Widget loginByQRCode(ThemeData theme) {
+  Widget loginByQRCode() {
     return Column(
       children: [
         const SizedBox(height: 20),
@@ -177,8 +180,13 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  /// 手机端扫码登录：签发的 access_token 才能在 APP 端 PlayView 拿到 4K。
-  Widget loginByPhoneQRCode(ThemeData theme) {
+  /// 手机端扫码：用手机端 appkey 申请二维码，拿到的 token 才能解锁高画质。
+  ///
+  /// 普通「扫码」走的是 HD 端（android_hd），服务端只给 1080P；
+  /// 想让 PlayView 下发 4K/1080P+，必须用这个入口重新登录。
+  ///
+  /// 签发的 access_token 才能在 APP 端 PlayView 拿到 4K。
+  Widget loginByPhoneQRCode() {
     // tab 监听器在「点击切换」与「滑动切换」下的触发时机不一致，
     // 会出现切进来但没申请二维码（空白）的情况。
     // 这里在构建时兜底补一次：只要还没有二维码且没有在请求，就自动申请。
@@ -304,7 +312,7 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget loginByCookie(ThemeData theme) {
+  Widget loginByCookie() {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -389,7 +397,7 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  Widget loginByPassword(ThemeData theme) {
+  Widget loginByPassword() {
     return Column(
       children: [
         const SizedBox(height: 20),
@@ -538,7 +546,7 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget loginBySmS(ThemeData theme) {
+  Widget loginBySmS() {
     return Column(
       children: [
         const SizedBox(height: 20),
@@ -688,15 +696,8 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  late EdgeInsets padding;
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    padding =
-        MediaQuery.viewPaddingOf(context).copyWith(top: 0) +
-        const EdgeInsets.only(bottom: 25);
-    final isLandscape = !MediaQuery.sizeOf(context).isPortrait;
     return SimpleScaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -707,7 +708,7 @@ class _LoginPageState extends State<LoginPage> {
         title: Row(
           children: [
             const Text('登录'),
-            if (isLandscape)
+            if (!isPortrait)
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
@@ -761,7 +762,7 @@ class _LoginPageState extends State<LoginPage> {
       ),
       body: Column(
         children: [
-          if (!isLandscape)
+          if (isPortrait)
             TabBar(
               tabs: const [
                 Tab(icon: Icon(Icons.password), text: '密码'),
@@ -784,11 +785,11 @@ class _LoginPageState extends State<LoginPage> {
                 child: tabBarView(
                   controller: _loginPageCtr.tabController,
                   children: [
-                    tabViewOuter(loginByPassword(theme)),
-                    tabViewOuter(loginBySmS(theme)),
-                    tabViewOuter(loginByQRCode(theme)),
-                    tabViewOuter(loginByPhoneQRCode(theme)),
-                    tabViewOuter(loginByCookie(theme)),
+                    tabViewOuter(loginByPassword()),
+                    tabViewOuter(loginBySmS()),
+                    tabViewOuter(loginByQRCode()),
+                    tabViewOuter(loginByPhoneQRCode()),
+                    tabViewOuter(loginByCookie()),
                   ],
                 ),
               ),

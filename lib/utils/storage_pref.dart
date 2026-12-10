@@ -585,6 +585,9 @@ abstract final class Pref {
   static bool get removeBlockedRcmd =>
       _setting.get(SettingBoxKey.removeBlockedRcmd, defaultValue: false);
 
+  static bool get dedupRcmd =>
+      _setting.get(SettingBoxKey.dedupRcmd, defaultValue: true);
+
   static int get rcmdLoadLimit {
     final value = _setting.get(SettingBoxKey.rcmdLoadLimit);
     return value is int && value > 0 ? value : 0;

@@ -75,6 +75,7 @@ abstract final class SettingBoxKey {
       rcmdSource = 'rcmdSource',
       rcmdSources = 'rcmdSources',
       rcmdLoadLimit = 'rcmdLoadLimit',
+      dedupRcmd = 'dedupRcmd',
       enableSaveLastData = 'enableSaveLastData',
       minDurationForRcmd = 'minDurationForRcmd',
       minPlayForRcmd = 'minPlayForRcmd',

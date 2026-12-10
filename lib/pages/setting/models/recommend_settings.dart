@@ -54,6 +54,22 @@ List<SettingsModel> get recommendSettings => [
     },
   ),
   SwitchModel(
+    title: '首页推荐去重',
+    subtitle: '自动过滤已出现过的视频，避免刷到重复内容',
+    leading: const Icon(Icons.filter_alt_outlined),
+    setKey: SettingBoxKey.dedupRcmd,
+    defaultVal: true,
+    onChanged: (value) {
+      try {
+        Get.find<RcmdController>()
+          ..dedupRcmd = value
+          ..onRefresh();
+      } catch (e) {
+        if (kDebugMode) debugPrint('$e');
+      }
+    },
+  ),
+  SwitchModel(
     title: '显示上次看到位置提示',
     subtitle: '保留上次推荐时，在上次刷新位置显示提示',
     leading: const Icon(Icons.tips_and_updates_outlined),

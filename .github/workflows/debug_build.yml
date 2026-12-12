@@ -83,9 +83,16 @@ jobs:
 
       # windows-2025 镜像移除了 unzip，而 subosito/flutter-action 的 setup.sh
       # 依赖它解压 Flutter SDK（表现："unzip: command not found" + exit 127）。
-      - name: Provide unzip shim
+      # choco 装官方 unzip 为主；垫片只在该命令仍缺失时兜底。
+      - name: Install unzip
+        shell: pwsh
+        continue-on-error: true
+        run: choco install unzip --no-progress -y
+
+      - name: Provide unzip fallback
         shell: bash
         run: bash lib/scripts/unzip_shim.sh
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:

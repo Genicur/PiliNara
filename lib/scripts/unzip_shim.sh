@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # windows-2025 runner 镜像移除了 unzip，而 subosito/flutter-action 的 setup.sh
 # 依赖它解压 Flutter SDK（日志表现："unzip: command not found" + exit 127）。
-# 这里提供一个转交 7-Zip / Expand-Archive 的兼容垫片，否则构建会在
-# Setup flutter 阶段就中断。
+#
+# 首选由工作流里的 choco 安装官方 unzip；本脚本只在该命令仍然缺失时兜底，
+# 生成一个转交 7-Zip / Expand-Archive 的垫片。
 set -euo pipefail
+
+if command -v unzip >/dev/null 2>&1; then
+  echo "unzip already available: $(command -v unzip)"
+  exit 0
+fi
 
 target_dir="${1:-$RUNNER_TEMP/unzip-shim}"
 mkdir -p "$target_dir"
@@ -35,8 +41,6 @@ mkdir -p "$dest"
 
 extracted() { [ -n "$(ls -A "$dest" 2>/dev/null)" ]; }
 
-# 优先使用自带 7-Zip；WindowsApps 里的 7z 可能只是个空壳别名，
-# 因此解压后必须确认目标目录真的被填充，否则回退到 Expand-Archive。
 for cand in "/c/Program Files/7-Zip/7z.exe" "/c/Program Files (x86)/7-Zip/7z.exe" 7z 7za; do
   if command -v "$cand" >/dev/null 2>&1 || [ -x "$cand" ]; then
     "$cand" x -y "-o$dest" "$archive" >/dev/null 2>&1 || true
@@ -55,4 +59,6 @@ exit 1
 SHIM
 
 chmod +x "$target_dir/unzip"
+export PATH="$target_dir:$PATH"
+echo "$target_dir" >>"${GITHUB_PATH:-/dev/null}"
 echo "unzip shim installed at $target_dir/unzip"

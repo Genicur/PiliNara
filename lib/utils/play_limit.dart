@@ -79,3 +79,5 @@ abstract final class PlayLimitText {
 
   static String _str(Object? value) => value is String ? value : '';
 }
+
+// ci-check

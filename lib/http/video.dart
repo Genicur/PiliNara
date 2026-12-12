@@ -15,6 +15,7 @@ import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/utils/play_limit.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
@@ -262,17 +263,23 @@ abstract final class VideoHttp {
   /// 关键条件（缺一不可，实测）：
   /// * **手机端 access_token**：TV / HD 端签发的 token 无效，只能拿到 1080P；
   /// * 手机端指纹（见 `GrpcHeaders.newPlayViewHeaders`）。
-  static Future<PlayUrlModel?> _videoUrlByApp({
+  ///
+  /// 返回值里的 `limit` 是服务端给出的播放限制文案（付费稿件 / 充电专属）。
+  /// 与旧逻辑的区别只在「拿不到直链时」：原来是静默回退 Web，用户最后看到的
+  /// 是 Web 侧的通用错误；现在把 APP 通道的明确原因带出去。
+  static Future<({PlayUrlModel? model, String? limit})> _videoUrlByApp({
     int? avid,
     String? bvid,
     required int cid,
   }) async {
     final account = Accounts.video;
     final accessKey = account.accessKey;
-    if (accessKey == null || accessKey.isEmpty) return null;
+    if (accessKey == null || accessKey.isEmpty) {
+      return (model: null, limit: null);
+    }
 
     final int? aid = avid ?? (bvid != null ? IdUtils.bv2av(bvid) : null);
-    if (aid == null || aid <= 0) return null;
+    if (aid == null || aid <= 0) return (model: null, limit: null);
 
     try {
       final preferCodecType = _preferCodecType;
@@ -283,7 +290,11 @@ abstract final class VideoHttp {
         accessKey: accessKey,
         buvid: account.buvid,
       );
+      String? limit;
       if (res case Success(:final response)) {
+        limit = PlayLimitText.ofGrpcCode(
+          response.hasPlayLimit() ? response.playLimit.code.value : 0,
+        );
         final replies = <PlayViewReply>[response];
 
         // HDR/8K 只在 HEVC/AV1 下带直链：首选 AVC 时这些档位只有 StreamInfo。
@@ -310,14 +321,16 @@ abstract final class VideoHttp {
           // 这种结果不能接管，否则会把原本能看 1080P 的用户降级。
           final topQuality = model.dash!.video!.first.quality.code;
           if (topQuality >= VideoQuality.high1080.code) {
-            return model;
+            return (model: model, limit: null);
           }
         }
       }
+      // 拿不到可用直链：把限制原因带出去，没有原因时保持原来的静默回退。
+      return (model: null, limit: limit);
     } catch (_) {
       // 静默回退 Web
     }
-    return null;
+    return (model: null, limit: null);
   }
 
   static CodeType get _preferCodecType {
@@ -354,12 +367,14 @@ abstract final class VideoHttp {
     //
     // 失败（非 UGC / 未登录 / 接口异常 / 只回 480P 以下）时静默回退下面的 Web 流程。
     if (!fallback && videoType == .ugc && epid == null && seasonId == null) {
-      final appModel = await _videoUrlByApp(
+      final app = await _videoUrlByApp(
         avid: avid,
         bvid: bvid,
         cid: cid,
       );
-      if (appModel != null) return Success(appModel);
+      if (app.model != null) return Success(app.model!);
+      // APP 通道明确说了原因（付费 / 充电专属），比 Web 的通用错误有用得多。
+      if (app.limit != null) return Error(app.limit!);
     }
 
     final dmImgStr = Utils.base64EncodeRandomString(16, 64);
@@ -402,6 +417,13 @@ abstract final class VideoHttp {
       );
 
       if (res.data['code'] == 0) {
+        // 试看 / 完全不可播时服务端仍返回 code=0，只是不下发直链。
+        // 不读 play_check 就只能给「未知错误」，用户不知道要登录还是已下架。
+        //
+        // 注意这里**只取值、不立即报错**：试看片段本身是能播的，
+        // 拿到直链就照常返回；只有真的一条流都没有时才用这段文案。
+        final limit = PlayLimitText.ofJson(res.data);
+
         late PlayUrlModel data;
         switch (videoType) {
           case .ugc:
@@ -454,6 +476,9 @@ abstract final class VideoHttp {
               ..lastPlayTime =
                   result['play_view_business_info']?['user_status']?['watch_progress']?['current_watch_progress'];
         }
+        if (limit != null && !_hasPlayableStream(data)) {
+          return Error(limit);
+        }
         return Success(data);
       } else if (epid != null && videoType == .ugc) {
         return await videoUrl(
@@ -474,6 +499,12 @@ abstract final class VideoHttp {
     } catch (e, s) {
       return Error('$e\n\n$s');
     }
+  }
+
+  /// 响应里是否至少有一条可播放的流（dash 视频轨或 durl 分段）。
+  static bool _hasPlayableStream(PlayUrlModel data) {
+    if (data.dash?.video?.isNotEmpty == true) return true;
+    return data.durl?.any((e) => e.playUrls.isNotEmpty) ?? false;
   }
 
   static String _parseVideoErr(int? code, String? msg) {

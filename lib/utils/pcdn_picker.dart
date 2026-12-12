@@ -17,10 +17,23 @@
 /// 所以策略是：**优先选不带端口的官方节点**，全都带端口时才退回第一个。
 abstract final class PcdnPicker {
   /// authority 带显式端口 → PCDN。
-  static final RegExp _pcdnRegex = RegExp(r'://[^/]+:\d+/');
+  static final RegExp _portRegex = RegExp(r'://[^/]+:\d+/');
 
-  /// 是否为 PCDN（带显式端口的）直链。
-  static bool isPcdn(String url) => _pcdnRegex.hasMatch(url);
+  /// 主机名里含 `.mcdn.bilivideo.` → PCDN（个别节点不带端口）。
+  static final RegExp _mcdnHostRegex = RegExp(r'://[^/]*\.mcdn\.bilivideo\.');
+
+  /// 是否为 PCDN 直链。
+  ///
+  /// 两条判据**取并集**，缺一不可：
+  /// * 端口：`xxx.mcdn.bilivideo.cn:8082`、`1.2.3.4:8080`、
+  ///   `edge.mountaintoys.cn:4483`；
+  /// * 主机名：不带端口的 mcdn 节点。
+  ///
+  /// 只用端口会漏掉不带端口的 mcdn；只用主机名会漏掉 IP:端口与
+  /// mountaintoys。任一遗漏都会让 [VideoUtils.getCdnUrl] 把地址改写成 upos
+  /// 官方节点，而 `uparams` 里的 `os=mcdn` 与节点绑定 → **403 黑屏**。
+  static bool isPcdn(String url) =>
+      _portRegex.hasMatch(url) || _mcdnHostRegex.hasMatch(url);
 
   /// 从候选直链里挑一条最可能不卡的。
   ///

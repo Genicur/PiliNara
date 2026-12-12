@@ -37,15 +37,17 @@ abstract final class VideoUtils {
   // host 首段为 API/上报类前缀的域名不参与自定义节点替换
   static final _blockedHostPrefix = RegExp(r'^(?:bvc|data|pbp|api)\w*\.');
 
-  /// PCDN 直链判定：`*.mcdn.bilivideo.*`（带显式端口的节点）。
+  /// PCDN 直链判定：签名与节点绑定，**换 host 必然 403**。
   ///
   /// 实测（2026-11-15，真实 APP 直链）：`xy36x250x117x106xy.mcdn.bilivideo.cn:8082`
   /// 原样请求 206，换成 upos-sz-mirror08c / cos / hw **全部 403**。
   /// 因此这类直链必须原样使用，不能参与 CDN 替换。
-  static bool _isPcdnLockedUrl(String url) {
-    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    return host.contains('.mcdn.bilivideo.');
-  }
+  ///
+  /// 判据统一交给 [PcdnPicker.isPcdn]（端口 + mcdn 主机名取并集）：
+  /// 这里曾经只认 `.mcdn.bilivideo.`，会漏掉 `IP:端口` 与
+  /// `edge.mountaintoys.cn:4483` 型地址，导致它们被下面的兜底分支替换成
+  /// upos → 403。目前只是靠播放前的探测兜着，属于白付一次探测延迟。
+  static bool _isPcdnLockedUrl(String url) => PcdnPicker.isPcdn(url);
 
   /// 把 [url] 的 host 换成 [host]，返回候选地址（不改动原对象）。
   ///
@@ -59,6 +61,11 @@ abstract final class VideoUtils {
       return null;
     }
     if (!_isReplaceableMediaHost(uri.host)) {
+      return null;
+    }
+    // PCDN 直链的签名与节点绑定，换 host 只会拿到 403；
+    // 返回 null 让调用方（[CdnProbe.resolve]）原样使用，顺便省掉一次探测。
+    if (_isPcdnLockedUrl(url)) {
       return null;
     }
     return uri.replace(host: host).toString();

@@ -1004,22 +1004,20 @@ class VideoDetailController extends GetxController
 
   /// 把一组 playUrls 转成「可依次切换的节点链」。
   ///
-  /// PCDN 直链（mcdn，签名与节点绑定）必须原样保留，换 host 会 403；
-  /// 非 PCDN 地址交给 getCdnUrl 按用户设置处理。这样切换节点时不会
-  /// 把某个节点变成必然 403 的地址。
+  /// 每条地址都过一遍 [VideoUtils.getCdnUrl]，与首播地址走同一套上游换源规则；
+  /// 启用「优先非 PCDN 节点」时，把 PCDN 节点排到后面作为保底手段。
   List<String> _nodeCandidatesOf(
     Iterable<String> urls, {
     bool isAudio = false,
   }) {
     final stable = <String>[];
     final pcdn = <String>[];
+    final preferNonPcdn = Pref.preferNonPcdn;
     for (final u in urls) {
       if (u.isEmpty) continue;
       final mapped = VideoUtils.getCdnUrl([u], isAudio: isAudio);
       if (stable.contains(mapped) || pcdn.contains(mapped)) continue;
-      // PCDN 节点（mcdn，签名与节点绑定）优先度放后：它们是保底手段，
-      // 官方 upos 节点更快更稳，先尝试后者。
-      if (PcdnPicker.isPcdn(mapped)) {
+      if (preferNonPcdn && PcdnPicker.isPcdn(mapped)) {
         pcdn.add(mapped);
       } else {
         stable.add(mapped);
@@ -1041,7 +1039,7 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls, allowProbe: true);
+    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
     videoNodeCandidates = _nodeCandidatesOf(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
@@ -1050,11 +1048,7 @@ class VideoDetailController extends GetxController
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
-      audioUrl = VideoUtils.getCdnUrl(
-        firstAudio.playUrls,
-        isAudio: true,
-        allowProbe: true,
-      );
+      audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
     playerInit();
@@ -1454,7 +1448,7 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls, allowProbe: true);
+      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
       videoNodeCandidates = _nodeCandidatesOf(firstVideo.playUrls);
 
       AudioItem? firstAudio;
@@ -1464,11 +1458,7 @@ class VideoDetailController extends GetxController
           audioList,
           plPlayerController.cacheAudioQa,
         );
-        audioUrl = VideoUtils.getCdnUrl(
-          firstAudio.playUrls,
-          isAudio: true,
-          allowProbe: true,
-        );
+        audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
         audioNodeCandidates = _nodeCandidatesOf(
           firstAudio.playUrls,
           isAudio: true,

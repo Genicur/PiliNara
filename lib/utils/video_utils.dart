@@ -163,33 +163,7 @@ abstract final class VideoUtils {
     String? customHost,
     bool applyCustomCDN = true,
     bool isAudio = false,
-    bool allowProbe = false,
   }) {
-    // 【最优先：PCDN 直链一律不换 host】
-    //
-    // 实测（2026-11-15，三个视频 × 六个节点，逐条验证）：
-    //   APP 直链原样（mcdn）→ 206
-    //   换成 08c / 08ct / cos / coso1 / hw / ali → **全部 403**
-    // 原因是 `uparams` 里含 `os=mcdn`，签名与节点绑定，换 host 即失效。
-    //
-    // 这个判断必须放在**最前面**：一旦进入下面按 host 分流的逻辑，
-    // `/upgcxcode/` 分支会走到 replace(host:)，替换照样发生。
-    final first = urls.firstWhere((e) => e.isNotEmpty, orElse: () => '');
-    if (first.isNotEmpty && _isPcdnLockedUrl(first)) {
-      // PCDN 直链的签名（uparams 含 os=mcdn）与节点绑定，换 host 会 403。
-      //
-      // 一律原样返回；探测与替换由 [CdnProbe] 在播放前统一负责。
-      // 注意：这里**不**提前返回候选地址。
-      //
-      // PCDN 直链必须由 CdnProbe 在播放前统一处理：它拿到原始地址后构造候选、
-      // 探测、失败回退。如果这里先替换成候选，CdnProbe 再看到 host 已匹配就会
-      // 认为「无需替换」而跳过探测 —— 用户最终拿到一个 403 的地址（表现为
-      // 播放信息里 coso1 + Resolution 0x0、无法播放）。
-      //
-      // allowProbe 只作为「调用方会负责探测」的标记，返回的仍是原始地址。
-      return first;
-    }
-
     defaultCDNService ??= cdnService;
     customHost ??= applyCustomCDN ? customCDNUrl : null;
     final skipAudioCdn = isAudio && disableAudioCDN;
@@ -197,12 +171,8 @@ abstract final class VideoUtils {
       customHost = null;
     }
 
-    // 【PCDN 降优先级】原样播放时，优先选不带端口的官方节点。
-    // APP 通道下发的直链里 PCDN（mcdn / mountaintoys:端口）占多数，
-    // 冷门视频会慢到没法看；upos 官方节点速度稳定。
-    // 注意：这里只挑「用哪条」，不改变已有 CDN 替换逻辑。
     if (customHost == null && defaultCDNService == CDNService.baseUrl) {
-      return Pref.preferNonPcdn ? PcdnPicker.pick(urls) : urls.first;
+      return urls.first;
     }
 
     if (customHost == null &&
@@ -277,14 +247,6 @@ abstract final class VideoUtils {
     final fallbackUpgcxcode = mcdnMirror ?? mcdnUpgcxcode;
     if (fallbackUpgcxcode != null) {
       if (skipAudioCdn) {
-        return fallbackUpgcxcode;
-      }
-      // 【PCDN 直链不可换 host】实测：`*.mcdn.bilivideo.*:端口` 型直链的签名
-      // 与节点绑定，换任何 host（含 upos 镜像）都返回 403，表现为黑屏/加载失败。
-      // 与上游的 `_canReplaceAsUpos` 互补：后者看路径与 uparams 完整性，
-      // 但 `mcdn.bilivideo.cn:8082/upgcxcode/...` 这种参数齐全的 PCDN 直链
-      // 仍会通过，只有端口/主机名判据能拦住。
-      if (_isPcdnLockedUrl(fallbackUpgcxcode)) {
         return fallbackUpgcxcode;
       }
       final uri = Uri.parse(fallbackUpgcxcode);

@@ -1049,6 +1049,10 @@ class VideoDetailController extends GetxController
         orElse: () => data.dash!.audio!.first,
       );
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+      audioNodeCandidates = _nodeCandidatesOf(
+        firstAudio.playUrls,
+        isAudio: true,
+      );
     }
 
     playerInit();
